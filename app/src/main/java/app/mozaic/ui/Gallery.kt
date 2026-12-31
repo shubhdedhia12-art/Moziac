@@ -83,11 +83,17 @@ fun Gallery(vm: MainViewModel, onScan: () -> Unit, onMagic: () -> Unit) {
 
     open?.let { photo ->
         BackHandler { open = null }
-        AsyncImage(
-            model = photo.uri,
-            contentDescription = "Photo",
-            modifier = Modifier.fillMaxSize().background(Color.Black).clickable { open = null }
-        )
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AsyncImage(
+                model = photo.uri,
+                contentDescription = "Photo",
+                modifier = Modifier.fillMaxSize().clickable { open = null }
+            )
+            Button(
+                onClick = { vm.chooseMagicPhoto(photo.id) },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(48.dp)
+            ) { Text("Use for magic") }
+        }
         return
     }
 

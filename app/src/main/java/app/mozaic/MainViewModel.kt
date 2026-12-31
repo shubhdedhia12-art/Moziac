@@ -58,9 +58,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var magicMosaic by mutableStateOf<Mosaic?>(null)
         private set
-    var magicFront by mutableStateOf(prefs.getBoolean("magicFront", false))
+    var magicFront by mutableStateOf(prefs.getBoolean("magicFront", true))
         private set
     private var magicJob: Job? = null
+
+    var magicPhotoId by mutableStateOf(prefs.getLong("magicPhoto", -1L))
+        private set
+
+    fun chooseMagicPhoto(id: Long) {
+        magicPhotoId = id
+        prefs.edit().putLong("magicPhoto", id).apply()
+        message = "Magic mode will open on this photo"
+    }
 
     fun changeMagicFront(value: Boolean) {
         magicFront = value

@@ -1,9 +1,11 @@
 package app.mozaic.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.view.HapticFeedbackConstants
+import android.os.VibrationEffect
+import android.os.Vibrator
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,7 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.mozaic.MainViewModel
@@ -55,7 +56,6 @@ import kotlinx.coroutines.withContext
 @Composable
 fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     val context = LocalContext.current
-    val view = LocalView.current
     var allowed by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -67,19 +67,27 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
 
     var reading by remember { mutableStateOf(true) }
     var rejected by remember { mutableStateOf(emptySet<String>()) }
-    var chosen by remember { mutableStateOf<Photo?>(null) }
+    var chosen by remember { mutableStateOf(vm.photos.firstOrNull { it.id == vm.magicPhotoId }) }
     var hero by remember { mutableStateOf<Bitmap?>(null) }
     val mosaic = vm.magicMosaic
-    val album = remember(vm.photos) { vm.photos.filter { it.album != SAVED_ALBUM }.take(9) }
+    val album = remember(vm.photos, vm.magicPhotoId) {
+        val recent = vm.photos.filter { it.album != SAVED_ALBUM }
+        (recent.filter { it.id == vm.magicPhotoId } + recent).distinct().take(9)
+    }
 
-    fun buzz() {
-        if (vm.haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    // One short pulse: name read. Two pulses: ready to zoom out.
+    fun buzz(pulses: Int) {
+        if (!vm.haptics) return
+        val pattern = if (pulses == 1) longArrayOf(0, 120) else longArrayOf(0, 120, 150, 120)
+        @Suppress("DEPRECATION")
+        val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
     }
 
     if (allowed && reading) {
         NameReader(front = vm.magicFront, previewView = null, ignore = rejected) { names ->
             reading = false
-            buzz()
+            buzz(1)
             vm.magicCreate(names) { bad ->
                 if (bad != null) rejected = rejected + bad.lowercase()
                 reading = true
@@ -87,7 +95,7 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
         }
     }
 
-    LaunchedEffect(mosaic) { if (mosaic != null) buzz() }
+    LaunchedEffect(mosaic) { if (mosaic != null) buzz(2) }
 
     LaunchedEffect(chosen) {
         val photo = chosen
