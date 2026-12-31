@@ -19,6 +19,7 @@ import app.mozaic.data.indexPhotos
 import app.mozaic.data.mosaicDir
 import app.mozaic.data.queryPhotos
 import app.mozaic.data.saveToGallery
+import app.mozaic.logic.looksLike
 import app.mozaic.logic.titleMatches
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -89,7 +90,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 var people: List<Person> = emptyList()
                 for (name in names) {
-                    people = findPeople(name).filter { !spoken || titleMatches(name, it.title) }
+                    people = findPeople(name).filter {
+                        if (spoken) titleMatches(name, it.title) else looksLike(name, it.title)
+                    }
                     if (people.isNotEmpty()) break
                 }
                 if (people.isEmpty()) {

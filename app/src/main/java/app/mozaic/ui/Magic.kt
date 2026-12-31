@@ -78,6 +78,8 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     DisposableEffect(Unit) { onDispose { vm.clearMagic() } }
 
     var reading by remember { mutableStateOf(true) }
+    var confirmed by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
     var rejected by remember { mutableStateOf(emptySet<String>()) }
     var seen by remember { mutableStateOf<List<String>?>(null) }
     var chosen by remember { mutableStateOf<MagicItem?>(null) }
@@ -112,19 +114,31 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     }
 
     fun submit(names: List<String>, spoken: Boolean) {
-        if (!reading) return
+        if (confirmed) return
+        if (!reading) {
+            // Busy checking an earlier reading: keep this one so the name need not be shown again.
+            pending = names to spoken
+            return
+        }
         reading = false
         seen = null
-        vm.magicCreate(names, spoken, onName = { buzz(1) }) { bad ->
+        val onName = {
+            confirmed = true
+            buzz(1)
+        }
+        vm.magicCreate(names, spoken, onName) { bad ->
             if (bad != null) rejected = rejected + bad.lowercase()
             reading = true
+            val next = pending
+            pending = null
+            if (next != null) submit(next.first, next.second)
         }
     }
 
-    if (camera && reading) {
+    if (camera && !confirmed) {
         NameReader(front = vm.magicFront, previewView = null, ignore = rejected) { seen = it }
     }
-    if (microphone && reading) {
+    if (microphone && !confirmed) {
         NameListener { phrases ->
             val heard = spokenCandidates(phrases).filter { it.lowercase() !in rejected }
             val read = seen
@@ -140,7 +154,7 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     // Gives speech a moment to confirm before going with the camera alone.
     LaunchedEffect(seen) {
         val read = seen ?: return@LaunchedEffect
-        delay(2500)
+        delay(900)
         submit(read, spoken = false)
     }
 

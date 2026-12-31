@@ -2,15 +2,19 @@ package app.mozaic.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.os.SystemClock
+import android.util.Size
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -31,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,25 +48,42 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.mozaic.logic.OcrLine
 import app.mozaic.logic.nameCandidates
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.Executors
 
-@OptIn(ExperimentalGetImage::class)
-private fun analyse(proxy: ImageProxy, recognizer: TextRecognizer, onLines: (List<OcrLine>) -> Unit) {
-    val media = proxy.image
-    if (media == null) {
+/** Reads each frame as it is and mirrored, so reversed writing is picked up too. */
+private fun analyse(
+    proxy: ImageProxy,
+    recognizer: TextRecognizer,
+    onLines: (List<OcrLine>, List<OcrLine>) -> Unit
+) {
+    val tasks = try {
+        val raw = proxy.toBitmap()
+        val turn = Matrix().apply { postRotate(proxy.imageInfo.rotationDegrees.toFloat()) }
+        val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, turn, true)
+        val flip = Matrix().apply { preScale(-1f, 1f) }
+        val mirrored = Bitmap.createBitmap(upright, 0, 0, upright.width, upright.height, flip, true)
+        listOf(upright, mirrored).map { recognizer.process(InputImage.fromBitmap(it, 0)) }
+    } catch (e: Exception) {
+        proxy.close()
+        return
+    } catch (e: OutOfMemoryError) {
         proxy.close()
         return
     }
-    val image = InputImage.fromMediaImage(media, proxy.imageInfo.rotationDegrees)
-    recognizer.process(image)
-        .addOnSuccessListener { text ->
-            onLines(text.textBlocks.flatMap { it.lines }.map { OcrLine(it.text, it.boundingBox?.height() ?: 0) })
+    Tasks.whenAllComplete(tasks).addOnCompleteListener {
+        proxy.close()
+        val (plain, reversed) = tasks.map { task ->
+            if (!task.isSuccessful) emptyList()
+            else task.result.textBlocks.flatMap { it.lines }
+                .map { OcrLine(it.text, it.boundingBox?.height() ?: 0) }
         }
-        .addOnCompleteListener { proxy.close() }
+        onLines(plain, reversed)
+    }
 }
 
 @Composable
@@ -131,6 +153,8 @@ fun NameReader(
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
+    val skip by rememberUpdatedState(ignore)
+    val found by rememberUpdatedState(onFound)
     DisposableEffect(front) {
         val executor = Executors.newSingleThreadExecutor()
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -138,30 +162,39 @@ fun NameReader(
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
         var disposed = false
-        var last = ""
-        var hits = 0
-        var fired = false
+        val votes = LinkedHashMap<String, Int>()
+        var started = 0L
+        var quietUntil = 0L
         future.addListener({
             if (disposed) return@addListener
             try {
                 val camera = future.get()
                 provider = camera
+                val size = ResolutionStrategy(
+                    Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                )
                 val analysis = ImageAnalysis.Builder()
+                    .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(size).build())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
                 analysis.setAnalyzer(executor) { proxy ->
-                    analyse(proxy, recognizer) { lines ->
-                        val names = nameCandidates(lines).filter { it.lowercase() !in ignore }
-                        val top = names.firstOrNull().orEmpty()
-                        if (!disposed && !fired) {
-                            onRead(top)
-                            hits = if (top.isNotEmpty() && top.equals(last, ignoreCase = true)) hits + 1 else 0
-                            last = top
-                            // Three identical readings in a row avoids acting on a half-read word.
-                            if (hits >= 2) {
-                                fired = true
-                                onFound(names)
-                            }
+                    analyse(proxy, recognizer) { plain, reversed ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (disposed || now < quietUntil) return@analyse
+                        val names = (nameCandidates(plain) + nameCandidates(reversed))
+                            .filter { it.lowercase() !in skip }.distinct()
+                        if (names.isNotEmpty()) {
+                            onRead(names.first())
+                            if (votes.isEmpty()) started = now
+                            names.forEach { votes[it] = (votes[it] ?: 0) + 1 }
+                        }
+                        // Two matching frames are enough; otherwise decide after under a second.
+                        val enough = votes.values.any { it >= 2 }
+                        if (votes.isNotEmpty() && (enough || now - started > 700)) {
+                            val best = votes.entries.sortedByDescending { it.value }.map { it.key }.take(6)
+                            votes.clear()
+                            quietUntil = now + 1500
+                            found(best)
                         }
                     }
                 }
