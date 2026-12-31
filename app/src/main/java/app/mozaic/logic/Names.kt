@@ -6,7 +6,7 @@ data class OcrLine(val text: String, val height: Int)
 private val noise = setOf(
     "search", "google", "images", "videos", "news", "all", "home", "wikipedia", "youtube",
     "instagram", "share", "follow", "following", "more", "settings", "cancel", "back",
-    "overview", "shopping", "maps", "www", "com", "http", "https", "lte", "volte", "wifi"
+    "internet", "connection", "offline", "overview", "shopping", "maps", "www", "com", "http", "https", "lte", "volte", "wifi"
 )
 
 fun cleanName(raw: String): String =
@@ -27,8 +27,9 @@ fun nameCandidates(lines: List<OcrLine>): List<String> {
         it.height * (if (words in 2..3) 1.5 else 1.0)
     }.map { it.text }
     // A name written over two or three short lines, e.g. "Taylor" / "Swift".
-    val joined = cleaned.joinToString(" ") { it.text }
-    val stacked = cleaned.size in 2..3 && joined.split(' ').size <= 4
+    val parts = cleaned.distinctBy { it.text.lowercase() }
+    val joined = parts.joinToString(" ") { it.text }
+    val stacked = parts.size in 2..3 && joined.split(' ').size <= 4
     return (if (stacked) listOf(joined) + ranked else ranked).distinct().take(4)
 }
 

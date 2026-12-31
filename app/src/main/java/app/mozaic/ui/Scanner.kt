@@ -3,6 +3,10 @@ package app.mozaic.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Canvas as BitmapCanvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
 import android.graphics.Matrix
 import android.os.SystemClock
 import android.util.Size
@@ -55,6 +59,26 @@ import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.concurrent.Executors
 
+/** Grey copy with the difference between ink and background stretched. */
+private fun boost(source: Bitmap): Bitmap {
+    val out = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    val strength = 2.2f
+    val shift = 128f * (1f - strength)
+    val matrix = ColorMatrix().apply { setSaturation(0f) }
+    matrix.postConcat(
+        ColorMatrix(
+            floatArrayOf(
+                strength, 0f, 0f, 0f, shift,
+                0f, strength, 0f, 0f, shift,
+                0f, 0f, strength, 0f, shift,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+    BitmapCanvas(out).drawBitmap(source, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
+    return out
+}
+
 /** Reads each frame as it is and mirrored, so reversed writing is picked up too. */
 private fun analyse(
     proxy: ImageProxy,
@@ -67,7 +91,8 @@ private fun analyse(
         val upright = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, turn, true)
         val flip = Matrix().apply { preScale(-1f, 1f) }
         val mirrored = Bitmap.createBitmap(upright, 0, 0, upright.width, upright.height, flip, true)
-        listOf(upright, mirrored).map { recognizer.process(InputImage.fromBitmap(it, 0)) }
+        // A third and fourth pass with stronger contrast helps hazy, washed-out cameras.
+        listOf(upright, mirrored, boost(upright), boost(mirrored)).map { recognizer.process(InputImage.fromBitmap(it, 0)) }
     } catch (e: Exception) {
         proxy.close()
         return
@@ -77,11 +102,14 @@ private fun analyse(
     }
     Tasks.whenAllComplete(tasks).addOnCompleteListener {
         proxy.close()
-        val (plain, reversed) = tasks.map { task ->
-            if (!task.isSuccessful) emptyList()
+        val read = tasks.map { task ->
+            if (!task.isSuccessful) emptyList<OcrLine>()
             else task.result.textBlocks.flatMap { it.lines }
                 .map { OcrLine(it.text, it.boundingBox?.height() ?: 0) }
         }
+        // Use the boosted picture only when the original showed no name.
+        val plain = read[0].takeIf { nameCandidates(it).isNotEmpty() } ?: read[2]
+        val reversed = read[1].takeIf { nameCandidates(it).isNotEmpty() } ?: read[3]
         onLines(plain, reversed)
     }
 }
