@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,13 +69,30 @@ private const val HI = 384
 private data class View2D(val scale: Float, val offset: Offset)
 
 @Composable
-fun Viewer(vm: MainViewModel, mosaic: Mosaic) {
+fun Viewer(vm: MainViewModel, mosaic: Mosaic, hero: Bitmap? = null) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
-    var size by remember(mosaic) { mutableStateOf(IntSize.Zero) }
-    var zoom by remember(mosaic) { mutableFloatStateOf(1f) }
-    var pan by remember(mosaic) { mutableStateOf(Offset.Zero) }
+    // With a hero photo the view opens on one tile that fills the screen width.
+    val heroX = mosaic.cols / 2
+    val heroY = mosaic.rows / 2
+    var size by remember(mosaic) {
+        mutableStateOf(if (hero == null) IntSize.Zero else IntSize(view.width, view.height))
+    }
+    val startZoom = remember(mosaic) {
+        if (hero == null) 1f
+        else view.width / minOf(view.width.toFloat() / mosaic.cols, view.height.toFloat() / mosaic.rows)
+    }
+    var zoom by remember(mosaic) { mutableFloatStateOf(startZoom) }
+    var pan by remember(mosaic) {
+        mutableStateOf(
+            if (hero == null) Offset.Zero
+            else Offset(
+                view.width * (mosaic.cols / 2f - heroX - 0.5f),
+                view.width * (mosaic.rows / 2f - heroY - 0.5f)
+            )
+        )
+    }
     var loaded by remember(mosaic) { mutableIntStateOf(0) }
     val cache = remember(mosaic) {
         object : LruCache<Long, Bitmap>(48 * 1024 * 1024) {
@@ -106,7 +124,7 @@ fun Viewer(vm: MainViewModel, mosaic: Mosaic) {
         return Offset(p.x.coerceIn(-mx, mx), p.y.coerceIn(-my, my))
     }
 
-    val maxZoom = mosaic.cols * 1.2f
+    val maxZoom = maxOf(mosaic.cols * 1.2f, startZoom)
 
     fun visibleCells(v: View2D): List<Int> {
         val x0 = floor(-v.offset.x / v.scale).toInt().coerceAtLeast(0)
@@ -205,6 +223,34 @@ fun Viewer(vm: MainViewModel, mosaic: Mosaic) {
                 }
             }
 
+            if (hero != null) {
+                val side = v.scale.roundToInt() + 1
+                val left = v.offset.x + heroX * v.scale
+                val top = v.offset.y + heroY * v.scale
+                drawImage(
+                    hero.asImageBitmap(),
+                    dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                    dstSize = IntSize(side, side)
+                )
+                // Hides the neighbours at first, so it looks like an ordinary open photo.
+                val hide = ((v.scale / this.size.width - 0.5f) / 0.4f).coerceIn(0f, 1f)
+                if (hide > 0f) {
+                    val w = this.size.width
+                    val h = this.size.height
+                    val right = left + side
+                    val bottom = top + side
+                    fun cover(x: Float, y: Float, width: Float, height: Float) {
+                        if (width > 0f && height > 0f) {
+                            drawRect(Color.Black, Offset(x, y), Size(width, height), alpha = hide)
+                        }
+                    }
+                    cover(0f, 0f, w, top)
+                    cover(0f, bottom, w, h - bottom)
+                    cover(0f, top, left, side.toFloat())
+                    cover(right, top, w - right, side.toFloat())
+                }
+            }
+
             // The overlay fades away as you zoom in, so close-up photos look untouched.
             val alpha = vm.overlay * (1f - (zoom - 1f) / 5f).coerceIn(0f, 1f)
             if (alpha > 0f) {
@@ -212,8 +258,8 @@ fun Viewer(vm: MainViewModel, mosaic: Mosaic) {
             }
         }
 
+        if (hero == null) {
         Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(8.dp)) {
-            Text(mosaic.title, color = Color.White, modifier = Modifier.background(Color(0x99000000)).padding(8.dp))
             // Other people with a similar name, in case the first match was wrong.
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 vm.alternatives.filter { it.title != mosaic.title }.forEach {
@@ -231,6 +277,7 @@ fun Viewer(vm: MainViewModel, mosaic: Mosaic) {
                 TextButton(onClick = { vm.save() }) { Text("Save") }
                 TextButton(onClick = { vm.mosaic = null }) { Text("Close") }
             }
+        }
         }
     }
 }

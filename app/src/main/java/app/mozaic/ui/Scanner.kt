@@ -67,7 +67,6 @@ private fun analyse(proxy: ImageProxy, recognizer: TextRecognizer, onLines: (Lis
 @Composable
 fun Scanner(haptics: Boolean, onFound: (List<String>) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
-    val owner = LocalLifecycleOwner.current
     val view = LocalView.current
     var allowed by remember {
         mutableStateOf(
@@ -83,61 +82,16 @@ fun Scanner(haptics: Boolean, onFound: (List<String>) -> Unit, onClose: () -> Un
     val previewView = remember { PreviewView(context) }
 
     if (allowed) {
-        DisposableEffect(front) {
-            val executor = Executors.newSingleThreadExecutor()
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            val main = ContextCompat.getMainExecutor(context)
-            val future = ProcessCameraProvider.getInstance(context)
-            var provider: ProcessCameraProvider? = null
-            var disposed = false
-            var last = ""
-            var hits = 0
-            var fired = false
-            future.addListener({
-                if (disposed) return@addListener
-                try {
-                    val camera = future.get()
-                    provider = camera
-                    val preview = Preview.Builder().build()
-                    preview.setSurfaceProvider(previewView.surfaceProvider)
-                    val analysis = ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                    analysis.setAnalyzer(executor) { proxy ->
-                        analyse(proxy, recognizer) { lines ->
-                            val names = nameCandidates(lines)
-                            val top = names.firstOrNull().orEmpty()
-                            if (!disposed && !fired) {
-                                seen = top
-                                hits = if (top.isNotEmpty() && top.equals(last, ignoreCase = true)) hits + 1 else 0
-                                last = top
-                                // Three identical readings in a row avoids acting on a half-read word.
-                                if (hits >= 2) {
-                                    fired = true
-                                    if (haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                    onFound(names)
-                                }
-                            }
-                        }
-                    }
-                    camera.unbindAll()
-                    camera.bindToLifecycle(
-                        owner,
-                        if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview, analysis
-                    )
-                    error = null
-                } catch (e: Exception) {
-                    error = "This camera could not be opened. Try the other one."
-                }
-            }, main)
-            onDispose {
-                disposed = true
-                provider?.unbindAll()
-                executor.shutdown()
-                recognizer.close()
+        NameReader(
+            front = front,
+            previewView = previewView,
+            onRead = { seen = it },
+            onError = { error = it },
+            onFound = {
+                if (haptics) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onFound(it)
             }
-        }
+        )
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -161,6 +115,76 @@ fun Scanner(haptics: Boolean, onFound: (List<String>) -> Unit, onClose: () -> Un
                 else Button(onClick = { front = !front }) { Text("Flip camera") }
                 OutlinedButton(onClick = onClose) { Text("Close") }
             }
+        }
+    }
+}
+
+/** Reads names with the camera while it is in the composition. Frames are never stored. */
+@Composable
+fun NameReader(
+    front: Boolean,
+    previewView: PreviewView?,
+    ignore: Set<String> = emptySet(),
+    onRead: (String) -> Unit = {},
+    onError: (String?) -> Unit = {},
+    onFound: (List<String>) -> Unit
+) {
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(front) {
+        val executor = Executors.newSingleThreadExecutor()
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val main = ContextCompat.getMainExecutor(context)
+        val future = ProcessCameraProvider.getInstance(context)
+        var provider: ProcessCameraProvider? = null
+        var disposed = false
+        var last = ""
+        var hits = 0
+        var fired = false
+        future.addListener({
+            if (disposed) return@addListener
+            try {
+                val camera = future.get()
+                provider = camera
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                analysis.setAnalyzer(executor) { proxy ->
+                    analyse(proxy, recognizer) { lines ->
+                        val names = nameCandidates(lines).filter { it.lowercase() !in ignore }
+                        val top = names.firstOrNull().orEmpty()
+                        if (!disposed && !fired) {
+                            onRead(top)
+                            hits = if (top.isNotEmpty() && top.equals(last, ignoreCase = true)) hits + 1 else 0
+                            last = top
+                            // Three identical readings in a row avoids acting on a half-read word.
+                            if (hits >= 2) {
+                                fired = true
+                                onFound(names)
+                            }
+                        }
+                    }
+                }
+                val selector =
+                    if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                camera.unbindAll()
+                if (previewView == null) {
+                    camera.bindToLifecycle(owner, selector, analysis)
+                } else {
+                    val preview = Preview.Builder().build()
+                    preview.setSurfaceProvider(previewView.surfaceProvider)
+                    camera.bindToLifecycle(owner, selector, preview, analysis)
+                }
+                onError(null)
+            } catch (e: Exception) {
+                onError("This camera could not be opened. Try the other one.")
+            }
+        }, main)
+        onDispose {
+            disposed = true
+            provider?.unbindAll()
+            executor.shutdown()
+            recognizer.close()
         }
     }
 }

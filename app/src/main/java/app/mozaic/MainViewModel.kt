@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -54,6 +55,49 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var haptics by mutableStateOf(prefs.getBoolean("haptics", true))
         private set
+
+    var magicMosaic by mutableStateOf<Mosaic?>(null)
+        private set
+    var magicFront by mutableStateOf(prefs.getBoolean("magicFront", false))
+        private set
+    private var magicJob: Job? = null
+
+    fun changeMagicFront(value: Boolean) {
+        magicFront = value
+        prefs.edit().putBoolean("magicFront", value).apply()
+    }
+
+    /** Builds silently: no progress screen, no messages and no search history. */
+    fun magicCreate(names: List<String>, onFail: (rejected: String?) -> Unit) {
+        magicJob?.cancel()
+        magicJob = viewModelScope.launch {
+            try {
+                var people: List<Person> = emptyList()
+                for (name in names) {
+                    people = findPeople(name)
+                    if (people.isNotEmpty()) break
+                }
+                if (people.isEmpty()) {
+                    onFail(names.firstOrNull())
+                    return@launch
+                }
+                indexJob?.join()
+                magicMosaic = buildMosaic(context, people.first(), density) { _, _ -> }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                delay(3000)
+                onFail(null)
+            } catch (e: OutOfMemoryError) {
+                onFail(null)
+            }
+        }
+    }
+
+    fun clearMagic() {
+        magicJob?.cancel()
+        magicMosaic = null
+    }
 
     private var indexJob: Job? = null
     private var mosaicJob: Job? = null

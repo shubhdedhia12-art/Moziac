@@ -75,7 +75,7 @@ import coil.compose.AsyncImage
 import kotlin.math.roundToInt
 
 @Composable
-fun Gallery(vm: MainViewModel, onScan: () -> Unit) {
+fun Gallery(vm: MainViewModel, onScan: () -> Unit, onMagic: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var settings by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<Photo?>(null) }
@@ -95,8 +95,8 @@ fun Gallery(vm: MainViewModel, onScan: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = {
-                    // Long-press on the title is the quick gesture for scanning.
-                    Text("Mozaic", modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onScan))
+                    // Long-press on the title is the secret way into magic mode.
+                    Text("Mozaic", modifier = Modifier.combinedClickable(onClick = {}, onLongClick = onMagic))
                 },
                 actions = {
                     IconButton(onClick = { vm.updateCacheSize(); settings = true }) {
@@ -258,6 +258,10 @@ private fun SettingsContent(vm: MainViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Haptic feedback", Modifier.weight(1f))
             Switch(checked = vm.haptics, onCheckedChange = vm::changeHaptics)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Magic mode uses front camera", Modifier.weight(1f))
+            Switch(checked = vm.magicFront, onCheckedChange = vm::changeMagicFront)
         }
         Text("Cache: " + Formatter.formatShortFileSize(context, vm.cacheBytes), Modifier.padding(vertical = 12.dp))
         OutlinedButton(onClick = vm::clearMosaics) { Text("Clear generated mosaic cache") }

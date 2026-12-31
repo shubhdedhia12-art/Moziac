@@ -42,6 +42,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.mozaic.ui.Gallery
+import app.mozaic.ui.Magic
 import app.mozaic.ui.ProgressOverlay
 import app.mozaic.ui.Scanner
 import app.mozaic.ui.Viewer
@@ -89,6 +90,7 @@ private fun Root(vm: MainViewModel) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(hasPhotos(context)) }
     var scanning by remember { mutableStateOf(false) }
+    var magic by remember { mutableStateOf(false) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = hasPhotos(context)
         if (granted) vm.refresh()
@@ -135,6 +137,7 @@ private fun Root(vm: MainViewModel) {
 
     val mosaic = vm.mosaic
     when {
+        magic -> Magic(vm, onExit = { magic = false })
         scanning -> {
             BackHandler { scanning = false }
             Scanner(
@@ -147,7 +150,11 @@ private fun Root(vm: MainViewModel) {
             BackHandler { vm.mosaic = null }
             Viewer(vm, mosaic)
         }
-        else -> Gallery(vm, onScan = { vm.cancel(); scanning = true })
+        else -> Gallery(
+            vm,
+            onScan = { vm.cancel(); scanning = true },
+            onMagic = { vm.cancel(); magic = true }
+        )
     }
     vm.progress?.let { ProgressOverlay(it, onCancel = vm::cancel) }
 }
