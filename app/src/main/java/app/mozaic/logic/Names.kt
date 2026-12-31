@@ -33,23 +33,41 @@ fun nameCandidates(lines: List<OcrLine>): List<String> {
     return (if (stacked) listOf(joined) + ranked else ranked).distinct().take(4)
 }
 
-private val leadIn = Regex(
-    "^.*?\\b(celebrity is|name is|thinking of|thinking about|i choose|i chose|i pick|i picked|it is|it's)\\s+",
-    RegexOption.IGNORE_CASE
-)
-private val chatter = setOf(
-    "i", "you", "the", "a", "an", "is", "are", "am", "what", "who", "how", "why", "yes", "no", "ok",
-    "okay", "and", "or", "my", "your", "this", "that", "of", "to", "it", "me", "can", "do", "so"
-)
+// Words that surround a name in English, Hindi, Gujarati and Marathi speech.
+private val filler = (
+    "i you he she we the a an is are am was what who how why yes no ok okay and or my your his her this that " +
+        "of to it its me can do so im it's i'm name named celebrity actor actress cricketer player singer " +
+        "think thinking thought about choose chose chosen pick picked select selected say saying said tell " +
+        "want wanted have has got one person someone doing hello hi hey sir please now like " +
+        "mera meri mere naam nam hai hain ka ki ke ko se hu hoon main maine mai socha soch raha rahi liya " +
+        "wala wali yeh ye woh wo aur toh to ek bhai ji aap apna " +
+        "maru mari che chhe chu chhu ane mein hun majha majhe maza aahe ahe mi"
+    ).split(' ').toSet()
 
-/** Names in speech. Without a lead-in such as "the name is", two or three words are required. */
-fun spokenCandidates(phrases: List<String>): List<String> = phrases.mapNotNull { phrase ->
-    val led = leadIn.containsMatchIn(phrase)
-    val name = cleanName(leadIn.replace(phrase, ""))
-    val words = name.lowercase().split(' ')
-    val count = if (led) 1..4 else 2..3
-    if (name.length >= 3 && words.size in count && words.none { it in chatter }) name else null
-}.distinct()
+/** Possible names in speech, most likely first: the words left once the surrounding talk is removed. */
+fun spokenCandidates(phrases: List<String>): List<String> {
+    val main = ArrayList<String>()
+    val extra = ArrayList<String>()
+    for (phrase in phrases) {
+        val words = cleanName(phrase).split(' ').filter { it.isNotEmpty() }
+        val runs = ArrayList<List<String>>()
+        var run = ArrayList<String>()
+        for (word in words + "the") {
+            if (word.lowercase() in filler) {
+                if (run.isNotEmpty()) runs.add(run)
+                run = ArrayList()
+            } else run.add(word)
+        }
+        for (r in runs.sortedByDescending { it.size }) {
+            if (r.size in 2..4) main.add(r.joinToString(" "))
+            else if (r.size > 4) main.addAll(r.windowed(2).map { it.joinToString(" ") }.takeLast(3))
+            else if (runs.size == 1 && r[0].length >= 3) main.add(r[0])
+        }
+        // Stage names such as "The Rock" contain ordinary words, so also try a short phrase whole.
+        if (words.size in 2..3 && words.any { it.lowercase() !in filler }) extra.add(words.joinToString(" "))
+    }
+    return (main + extra).distinct().take(8)
+}
 
 private fun squash(s: String) = s.lowercase().filter { it.isLetter() }
 private fun words(s: String) = s.lowercase().split(' ', '-').filter { it.length >= 3 }.toSet()

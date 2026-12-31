@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import app.mozaic.MainViewModel
 import app.mozaic.Progress
 import app.mozaic.data.Photo
+import app.mozaic.logic.spokenCandidates
 import coil.compose.AsyncImage
 import kotlin.math.roundToInt
 
@@ -265,10 +266,7 @@ private fun SettingsContent(vm: MainViewModel) {
             Text("Haptic feedback", Modifier.weight(1f))
             Switch(checked = vm.haptics, onCheckedChange = vm::changeHaptics)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Magic mode uses front camera", Modifier.weight(1f))
-            Switch(checked = vm.magicFront, onCheckedChange = vm::changeMagicFront)
-        }
+        VoiceTest()
         Text("Cache: " + Formatter.formatShortFileSize(context, vm.cacheBytes), Modifier.padding(vertical = 12.dp))
         OutlinedButton(onClick = vm::clearMosaics) { Text("Clear generated mosaic cache") }
         OutlinedButton(onClick = { vm.refresh(rebuild = true) }) { Text("Re-index photographs") }
@@ -288,5 +286,25 @@ fun ProgressOverlay(progress: Progress, onCancel: () -> Unit) {
             Text(progress.label, Modifier.padding(16.dp), color = Color.White)
             OutlinedButton(onClick = onCancel) { Text("Cancel") }
         }
+    }
+}
+
+/** Shows what the phone hears, for rehearsing outside magic mode. */
+@Composable
+private fun VoiceTest() {
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("Say a name") }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { testing = it }
+    OutlinedButton(onClick = {
+        if (testing) testing = false else ask.launch(android.Manifest.permission.RECORD_AUDIO)
+    }) { Text(if (testing) "Stop voice test" else "Test voice") }
+    if (testing) {
+        NameListener { phrases ->
+            if (phrases.isNotEmpty()) {
+                val name = spokenCandidates(phrases).firstOrNull() ?: "none"
+                result = "Heard: ${phrases.first()}\nName picked: $name"
+            }
+        }
+        Text(result)
     }
 }

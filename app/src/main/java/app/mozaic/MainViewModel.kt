@@ -60,8 +60,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var magicMosaic by mutableStateOf<Mosaic?>(null)
         private set
-    var magicFront by mutableStateOf(prefs.getBoolean("magicFront", true))
-        private set
     private var magicJob: Job? = null
 
     var magicPhotoId by mutableStateOf(prefs.getLong("magicPhoto", -1L))
@@ -73,43 +71,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         message = "This photo will be first in the magic album"
     }
 
-    fun changeMagicFront(value: Boolean) {
-        magicFront = value
-        prefs.edit().putBoolean("magicFront", value).apply()
-    }
 
     /** Builds silently: no progress screen, no messages and no search history. */
-    fun magicCreate(
-        names: List<String>,
-        spoken: Boolean,
-        onName: () -> Unit,
-        onFail: (rejected: String?) -> Unit
-    ) {
+    fun magicCreate(names: List<String>, onName: () -> Unit, onFail: () -> Unit) {
         magicJob?.cancel()
         magicJob = viewModelScope.launch {
-            try {
-                var people: List<Person> = emptyList()
-                for (name in names) {
-                    people = findPeople(name).filter {
-                        if (spoken) titleMatches(name, it.title) else looksLike(name, it.title)
+            // The name is said only once, so a weak connection is retried with the same words.
+            repeat(4) { attempt ->
+                try {
+                    var people: List<Person> = emptyList()
+                    for (name in names) {
+                        people = findPeople(name).filter {
+                            titleMatches(name, it.title) || looksLike(name, it.title)
+                        }
+                        if (people.isNotEmpty()) break
                     }
-                    if (people.isNotEmpty()) break
-                }
-                if (people.isEmpty()) {
-                    onFail(names.firstOrNull())
+                    if (people.isEmpty()) {
+                        onFail()
+                        return@launch
+                    }
+                    onName() // Confirmed as a real person with a portrait.
+                    indexJob?.join()
+                    magicMosaic = buildMosaic(context, people.first(), density) { _, _ -> }
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: java.io.IOException) {
+                    delay(1500L * (attempt + 1))
+                } catch (e: Exception) {
+                    onFail()
+                    return@launch
+                } catch (e: OutOfMemoryError) {
+                    onFail()
                     return@launch
                 }
-                onName() // Confirmed as a real person with a portrait.
-                indexJob?.join()
-                magicMosaic = buildMosaic(context, people.first(), density) { _, _ -> }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                delay(3000)
-                onFail(null)
-            } catch (e: OutOfMemoryError) {
-                onFail(null)
             }
+            onFail()
         }
     }
 

@@ -45,8 +45,6 @@ import app.mozaic.data.Photo
 import app.mozaic.data.SAVED_ALBUM
 import app.mozaic.data.centerSquare
 import app.mozaic.data.decodeSampled
-import app.mozaic.logic.agrees
-import app.mozaic.logic.cleanName
 import app.mozaic.logic.spokenCandidates
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
@@ -56,32 +54,22 @@ import kotlinx.coroutines.withContext
 private data class MagicItem(val key: String, val photo: Photo?, val collage: Bitmap?)
 
 /**
- * Looks like a small album. Meanwhile the camera quietly reads a name and builds the mosaic.
+ * Looks like a small album. Meanwhile the microphone listens for a name and builds the mosaic.
  * One vibration means the name was read; a second one means the reveal is ready.
  */
 @Composable
 fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     val context = LocalContext.current
-    fun granted(permission: String) =
-        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-    var camera by remember { mutableStateOf(granted(Manifest.permission.CAMERA)) }
-    var microphone by remember { mutableStateOf(granted(Manifest.permission.RECORD_AUDIO)) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        camera = granted(Manifest.permission.CAMERA)
-        microphone = granted(Manifest.permission.RECORD_AUDIO)
-    }
-    LaunchedEffect(Unit) {
-        if (!camera || !microphone) {
-            ask.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
-        }
-    }
+    fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+    var microphone by remember { mutableStateOf(granted()) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { microphone = it }
+    LaunchedEffect(Unit) { if (!microphone) ask.launch(Manifest.permission.RECORD_AUDIO) }
     DisposableEffect(Unit) { onDispose { vm.clearMagic() } }
 
     var reading by remember { mutableStateOf(true) }
     var confirmed by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
-    var rejected by remember { mutableStateOf(emptySet<String>()) }
-    var seen by remember { mutableStateOf<List<String>?>(null) }
+    var pending by remember { mutableStateOf<List<String>?>(null) }
     var chosen by remember { mutableStateOf<MagicItem?>(null) }
     var hero by remember { mutableStateOf<Bitmap?>(null) }
     val mosaic = vm.magicMosaic
@@ -113,49 +101,31 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
         vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
     }
 
-    fun submit(names: List<String>, spoken: Boolean) {
+    fun submit(names: List<String>) {
         if (confirmed) return
         if (!reading) {
-            // Busy checking an earlier reading: keep this one so the name need not be shown again.
-            pending = names to spoken
+            // Still checking the last thing heard: keep this so it need not be repeated.
+            pending = names
             return
         }
         reading = false
-        seen = null
         val onName = {
             confirmed = true
             buzz(1)
         }
-        vm.magicCreate(names, spoken, onName) { bad ->
-            if (bad != null) rejected = rejected + bad.lowercase()
+        vm.magicCreate(names, onName) {
             reading = true
             val next = pending
             pending = null
-            if (next != null) submit(next.first, next.second)
+            if (next != null) submit(next)
         }
     }
 
-    if (camera && !confirmed) {
-        NameReader(front = vm.magicFront, previewView = null, ignore = rejected) { seen = it }
-    }
     if (microphone && !confirmed) {
         NameListener { phrases ->
-            val heard = spokenCandidates(phrases).filter { it.lowercase() !in rejected }
-            val read = seen
-            if (read == null) {
-                if (heard.isNotEmpty()) submit(heard, spoken = true)
-            } else {
-                // Speech confirms the camera, and its spelling is usually better than handwriting.
-                val same = phrases.map { cleanName(it) }.filter { h -> read.any { agrees(it, h) } }
-                if (same.isNotEmpty()) submit((heard.filter { it in same } + read), spoken = false)
-            }
+            val heard = spokenCandidates(phrases)
+            if (heard.isNotEmpty()) submit(heard)
         }
-    }
-    // Gives speech a moment to confirm before going with the camera alone.
-    LaunchedEffect(seen) {
-        val read = seen ?: return@LaunchedEffect
-        delay(900)
-        submit(read, spoken = false)
     }
 
     // The second signal comes only once a picture is open and the reveal behind it is ready.
