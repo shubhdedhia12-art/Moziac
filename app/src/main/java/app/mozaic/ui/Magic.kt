@@ -45,9 +45,15 @@ import app.mozaic.data.Photo
 import app.mozaic.data.SAVED_ALBUM
 import app.mozaic.data.centerSquare
 import app.mozaic.data.decodeSampled
+import app.mozaic.logic.agrees
+import app.mozaic.logic.cleanName
+import app.mozaic.logic.spokenCandidates
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+
+private data class MagicItem(val key: String, val photo: Photo?, val collage: Bitmap?)
 
 /**
  * Looks like a small album. Meanwhile the camera quietly reads a name and builds the mosaic.
@@ -56,23 +62,44 @@ import kotlinx.coroutines.withContext
 @Composable
 fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     val context = LocalContext.current
-    var allowed by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        )
+    fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    var camera by remember { mutableStateOf(granted(Manifest.permission.CAMERA)) }
+    var microphone by remember { mutableStateOf(granted(Manifest.permission.RECORD_AUDIO)) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        camera = granted(Manifest.permission.CAMERA)
+        microphone = granted(Manifest.permission.RECORD_AUDIO)
     }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
-    LaunchedEffect(Unit) { if (!allowed) ask.launch(Manifest.permission.CAMERA) }
+    LaunchedEffect(Unit) {
+        if (!camera || !microphone) {
+            ask.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
+        }
+    }
     DisposableEffect(Unit) { onDispose { vm.clearMagic() } }
 
     var reading by remember { mutableStateOf(true) }
     var rejected by remember { mutableStateOf(emptySet<String>()) }
-    var chosen by remember { mutableStateOf(vm.photos.firstOrNull { it.id == vm.magicPhotoId }) }
+    var seen by remember { mutableStateOf<List<String>?>(null) }
+    var chosen by remember { mutableStateOf<MagicItem?>(null) }
     var hero by remember { mutableStateOf<Bitmap?>(null) }
     val mosaic = vm.magicMosaic
-    val album = remember(vm.photos, vm.magicPhotoId) {
-        val recent = vm.photos.filter { it.album != SAVED_ALBUM }
-        (recent.filter { it.id == vm.magicPhotoId } + recent).distinct().take(9)
+
+    // Six single photos with three collages mixed in.
+    var album by remember { mutableStateOf<List<MagicItem>>(emptyList()) }
+    LaunchedEffect(vm.photos, vm.magicPhotoId) {
+        album = withContext(Dispatchers.IO) {
+            val recent = vm.photos.filter { it.album != SAVED_ALBUM }
+            val all = (recent.filter { it.id == vm.magicPhotoId } + recent).distinct()
+            if (all.isEmpty()) return@withContext emptyList<MagicItem>()
+            val singles = all.take(6).map { MagicItem("p${it.id}", it, null) }.toMutableList()
+            val rest = all.drop(6).take(12).ifEmpty { all }
+            listOf(1, 4, 6).forEachIndexed { n, position ->
+                val group = List(4) { rest[(n * 4 + it) % rest.size] }
+                val collage = makeCollage(context, group, n)
+                singles.add(minOf(position, singles.size), MagicItem("c$n", null, collage))
+            }
+            singles
+        }
     }
 
     // One short pulse: name read. Two pulses: ready to zoom out.
@@ -84,28 +111,61 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
         vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
     }
 
-    if (allowed && reading) {
-        NameReader(front = vm.magicFront, previewView = null, ignore = rejected) { names ->
-            reading = false
-            buzz(1)
-            vm.magicCreate(names) { bad ->
-                if (bad != null) rejected = rejected + bad.lowercase()
-                reading = true
-            }
+    fun submit(names: List<String>, spoken: Boolean) {
+        if (!reading) return
+        reading = false
+        seen = null
+        vm.magicCreate(names, spoken, onName = { buzz(1) }) { bad ->
+            if (bad != null) rejected = rejected + bad.lowercase()
+            reading = true
         }
     }
 
-    LaunchedEffect(mosaic) { if (mosaic != null) buzz(2) }
+    if (camera && reading) {
+        NameReader(front = vm.magicFront, previewView = null, ignore = rejected) { seen = it }
+    }
+    if (microphone && reading) {
+        NameListener { phrases ->
+            val heard = spokenCandidates(phrases).filter { it.lowercase() !in rejected }
+            val read = seen
+            if (read == null) {
+                if (heard.isNotEmpty()) submit(heard, spoken = true)
+            } else {
+                // Speech confirms the camera, and its spelling is usually better than handwriting.
+                val same = phrases.map { cleanName(it) }.filter { h -> read.any { agrees(it, h) } }
+                if (same.isNotEmpty()) submit((heard.filter { it in same } + read), spoken = false)
+            }
+        }
+    }
+    // Gives speech a moment to confirm before going with the camera alone.
+    LaunchedEffect(seen) {
+        val read = seen ?: return@LaunchedEffect
+        delay(2500)
+        submit(read, spoken = false)
+    }
+
+    // The second signal comes only once a picture is open and the reveal behind it is ready.
+    val ready = mosaic != null && hero != null
+    LaunchedEffect(ready) {
+        if (ready) {
+            delay(600)
+            buzz(2)
+        }
+    }
 
     LaunchedEffect(chosen) {
-        val photo = chosen
-        hero = if (photo == null) null else withContext(Dispatchers.IO) {
-            try {
-                centerSquare(decodeSampled(context, photo.uri, 1080), 1080)
-            } catch (e: Exception) {
-                null
-            } catch (e: OutOfMemoryError) {
-                null
+        val item = chosen
+        hero = when {
+            item == null -> null
+            item.collage != null -> item.collage
+            else -> withContext(Dispatchers.IO) {
+                try {
+                    centerSquare(decodeSampled(context, item.photo!!.uri, 1080), 1080)
+                } catch (e: Exception) {
+                    null
+                } catch (e: OutOfMemoryError) {
+                    null
+                }
             }
         }
     }
@@ -121,12 +181,12 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                items(album, key = { it.id }) { photo ->
+                items(album, key = { it.key }) { item ->
                     AsyncImage(
-                        model = photo.uri,
+                        model = item.collage ?: item.photo?.uri,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.aspectRatio(1f).clickable { chosen = photo }
+                        modifier = Modifier.aspectRatio(1f).clickable { chosen = item }
                     )
                 }
             }

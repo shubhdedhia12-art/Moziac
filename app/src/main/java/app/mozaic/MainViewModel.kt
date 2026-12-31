@@ -19,6 +19,7 @@ import app.mozaic.data.indexPhotos
 import app.mozaic.data.mosaicDir
 import app.mozaic.data.queryPhotos
 import app.mozaic.data.saveToGallery
+import app.mozaic.logic.titleMatches
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -68,7 +69,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun chooseMagicPhoto(id: Long) {
         magicPhotoId = id
         prefs.edit().putLong("magicPhoto", id).apply()
-        message = "Magic mode will open on this photo"
+        message = "This photo will be first in the magic album"
     }
 
     fun changeMagicFront(value: Boolean) {
@@ -77,19 +78,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Builds silently: no progress screen, no messages and no search history. */
-    fun magicCreate(names: List<String>, onFail: (rejected: String?) -> Unit) {
+    fun magicCreate(
+        names: List<String>,
+        spoken: Boolean,
+        onName: () -> Unit,
+        onFail: (rejected: String?) -> Unit
+    ) {
         magicJob?.cancel()
         magicJob = viewModelScope.launch {
             try {
                 var people: List<Person> = emptyList()
                 for (name in names) {
-                    people = findPeople(name)
+                    people = findPeople(name).filter { !spoken || titleMatches(name, it.title) }
                     if (people.isNotEmpty()) break
                 }
                 if (people.isEmpty()) {
                     onFail(names.firstOrNull())
                     return@launch
                 }
+                onName() // Confirmed as a real person with a portrait.
                 indexJob?.join()
                 magicMosaic = buildMosaic(context, people.first(), density) { _, _ -> }
             } catch (e: CancellationException) {

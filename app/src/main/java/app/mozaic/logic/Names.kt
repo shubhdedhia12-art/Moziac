@@ -31,3 +31,35 @@ fun nameCandidates(lines: List<OcrLine>): List<String> {
     val stacked = cleaned.size in 2..3 && joined.split(' ').size <= 4
     return (if (stacked) listOf(joined) + ranked else ranked).distinct().take(4)
 }
+
+private val leadIn = Regex(
+    "^.*?\\b(celebrity is|name is|thinking of|thinking about|i choose|i chose|i pick|i picked|it is|it's)\\s+",
+    RegexOption.IGNORE_CASE
+)
+private val chatter = setOf(
+    "i", "you", "the", "a", "an", "is", "are", "am", "what", "who", "how", "why", "yes", "no", "ok",
+    "okay", "and", "or", "my", "your", "this", "that", "of", "to", "it", "me", "can", "do", "so"
+)
+
+/** Names in speech. Without a lead-in such as "the name is", two or three words are required. */
+fun spokenCandidates(phrases: List<String>): List<String> = phrases.mapNotNull { phrase ->
+    val led = leadIn.containsMatchIn(phrase)
+    val name = cleanName(leadIn.replace(phrase, ""))
+    val words = name.lowercase().split(' ')
+    val count = if (led) 1..4 else 2..3
+    if (name.length >= 3 && words.size in count && words.none { it in chatter }) name else null
+}.distinct()
+
+private fun squash(s: String) = s.lowercase().filter { it.isLetter() }
+private fun words(s: String) = s.lowercase().split(' ', '-').filter { it.length >= 3 }.toSet()
+
+/** True when what the camera read and what was heard point to the same name. */
+fun agrees(a: String, b: String): Boolean =
+    squash(a) == squash(b) || words(a).intersect(words(b)).isNotEmpty()
+
+/** Guards against ordinary talk matching an unrelated person. */
+fun titleMatches(heard: String, title: String): Boolean {
+    val wanted = words(heard)
+    return squash(title).contains(squash(heard)) ||
+        (wanted.isNotEmpty() && wanted.intersect(words(title)).size >= minOf(2, wanted.size))
+}
