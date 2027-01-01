@@ -69,7 +69,7 @@ private const val HI = 384
 private data class View2D(val scale: Float, val offset: Offset)
 
 @Composable
-fun Viewer(vm: MainViewModel, mosaic: Mosaic, hero: Bitmap? = null) {
+fun Viewer(vm: MainViewModel, mosaic: Mosaic, hero: Bitmap? = null, onHold: () -> Unit = {}) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -194,7 +194,7 @@ fun Viewer(vm: MainViewModel, mosaic: Mosaic, hero: Bitmap? = null) {
                     }
                 }
                 .pointerInput(mosaic) {
-                    detectTapGestures(onDoubleTap = {
+                    detectTapGestures(onLongPress = { onHold() }, onDoubleTap = {
                         scope.launch {
                             val from = zoom
                             val to = if (zoom < 2f) 8f else 1f

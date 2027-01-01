@@ -19,6 +19,7 @@ import app.mozaic.data.indexPhotos
 import app.mozaic.data.mosaicDir
 import app.mozaic.data.queryPhotos
 import app.mozaic.data.saveToGallery
+import app.mozaic.data.sendPrediction
 import app.mozaic.logic.looksLike
 import app.mozaic.logic.titleMatches
 import kotlinx.coroutines.CancellationException
@@ -61,6 +62,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var magicMosaic by mutableStateOf<Mosaic?>(null)
         private set
     private var magicJob: Job? = null
+
+    var siteName by mutableStateOf(prefs.getString("siteName", "")!!)
+        private set
+    var siteToken by mutableStateOf(prefs.getString("siteToken", "")!!)
+        private set
+
+    fun changeSite(name: String, token: String) {
+        siteName = name.trim()
+        siteToken = token.trim()
+        prefs.edit().putString("siteName", siteName).putString("siteToken", siteToken).apply()
+    }
+
+    fun testSite() {
+        viewModelScope.launch {
+            message = try {
+                withContext(Dispatchers.IO) { sendPrediction(siteName, siteToken, "Test from my phone") }
+                "Sent. Open your site to check."
+            } catch (e: Exception) {
+                e.message ?: "Could not send"
+            }
+        }
+    }
+
+    /** Retries on a weak connection. [onDone] gets false when the words could not be saved. */
+    fun publish(text: String, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            var sent = false
+            var attempt = 0
+            while (!sent && attempt++ < 3) {
+                try {
+                    withContext(Dispatchers.IO) { sendPrediction(siteName, siteToken, text) }
+                    sent = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    delay(1500)
+                }
+            }
+            onDone(sent)
+        }
+    }
 
     var magicPhotoId by mutableStateOf(prefs.getLong("magicPhoto", -1L))
         private set

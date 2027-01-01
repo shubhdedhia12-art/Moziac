@@ -177,12 +177,14 @@ fun NameReader(
     ignore: Set<String> = emptySet(),
     onRead: (String) -> Unit = {},
     onError: (String?) -> Unit = {},
+    onText: (String) -> Unit = {},
     onFound: (List<String>) -> Unit
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val skip by rememberUpdatedState(ignore)
     val found by rememberUpdatedState(onFound)
+    val text by rememberUpdatedState(onText)
     DisposableEffect(front) {
         val executor = Executors.newSingleThreadExecutor()
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -209,6 +211,8 @@ fun NameReader(
                     analyse(proxy, recognizer) { plain, reversed ->
                         val now = SystemClock.elapsedRealtime()
                         if (disposed || now < quietUntil) return@analyse
+                        val all = (plain + reversed).joinToString(" ") { it.text }
+                        if (all.isNotBlank()) text(all)
                         val names = (nameCandidates(plain) + nameCandidates(reversed))
                             .filter { it.lowercase() !in skip }.distinct()
                         if (names.isNotEmpty()) {

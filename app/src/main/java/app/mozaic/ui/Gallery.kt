@@ -67,6 +67,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import app.mozaic.MainViewModel
 import app.mozaic.Progress
@@ -252,7 +255,7 @@ private fun SearchTab(vm: MainViewModel) {
 @Composable
 private fun SettingsContent(vm: MainViewModel) {
     val context = LocalContext.current
-    Column(Modifier.padding(24.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
         Text("Settings", style = MaterialTheme.typography.titleLarge)
         Text("Grid density: ${vm.density} tiles across")
         Slider(
@@ -267,6 +270,22 @@ private fun SettingsContent(vm: MainViewModel) {
             Switch(checked = vm.haptics, onCheckedChange = vm::changeHaptics)
         }
         VoiceTest()
+        OutlinedTextField(
+            value = vm.siteName,
+            onValueChange = { vm.changeSite(it, vm.siteToken) },
+            label = { Text("Site name (before .github.io)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = vm.siteToken,
+            onValueChange = { vm.changeSite(vm.siteName, it) },
+            label = { Text("GitHub token") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedButton(onClick = vm::testSite) { Text("Test site") }
         Text("Cache: " + Formatter.formatShortFileSize(context, vm.cacheBytes), Modifier.padding(vertical = 12.dp))
         OutlinedButton(onClick = vm::clearMosaics) { Text("Clear generated mosaic cache") }
         OutlinedButton(onClick = { vm.refresh(rebuild = true) }) { Text("Re-index photographs") }

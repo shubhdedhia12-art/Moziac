@@ -63,8 +63,12 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
     var microphone by remember { mutableStateOf(granted()) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { microphone = it }
-    LaunchedEffect(Unit) { if (!microphone) ask.launch(Manifest.permission.RECORD_AUDIO) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        microphone = granted()
+    }
+    LaunchedEffect(Unit) {
+        ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA))
+    }
     DisposableEffect(Unit) { onDispose { vm.clearMagic() } }
 
     var reading by remember { mutableStateOf(true) }
@@ -92,10 +96,15 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
         }
     }
 
-    // One short pulse: name read. Two pulses: ready to zoom out.
+    // Second part: a long press on the picture starts listening and looking for the prediction.
+    var predicting by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var written by remember { mutableStateOf("") }
+
+    // One short pulse: name read. Two: ready to zoom out. Three: saved to the site.
     fun buzz(pulses: Int) {
         if (!vm.haptics) return
-        val pattern = if (pulses == 1) longArrayOf(0, 120) else longArrayOf(0, 120, 150, 120)
+        val pattern = LongArray(pulses * 2) { i -> if (i == 0) 0L else if (i % 2 == 1) 120L else 150L }
         @Suppress("DEPRECATION")
         val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
@@ -154,6 +163,32 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
         }
     }
 
+    if (predicting && !sending) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            NameReader(front = true, previewView = null, onText = { written = "$written $it".takeLast(600) }) {}
+        }
+        NameListener { phrases ->
+            val options = phrases.map { it.trim() }.filter { it.length >= 3 }
+            if (!sending && options.isNotEmpty()) {
+                // The voice decides; the camera helps choose between its guesses.
+                val seenWords = written.lowercase().split(Regex("\\W+")).filter { it.length >= 3 }.toSet()
+                val best = options.maxByOrNull { option ->
+                    option.lowercase().split(' ').count { it in seenWords }
+                }!!
+                sending = true
+                vm.publish(best.replaceFirstChar { it.uppercase() }) { sent ->
+                    sending = false
+                    if (sent) {
+                        predicting = false
+                        buzz(3)
+                    }
+                }
+            }
+        }
+    }
+
     BackHandler { if (chosen != null) chosen = null else onExit() }
 
     val picture = hero
@@ -175,7 +210,12 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
                 }
             }
         }
-        picture != null && mosaic != null -> Viewer(vm, mosaic, picture)
+        picture != null && mosaic != null -> Viewer(vm, mosaic, picture) {
+            if (vm.siteName.isNotEmpty() && vm.siteToken.isNotEmpty()) {
+                written = ""
+                predicting = true
+            }
+        }
         else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
             if (picture != null) {
                 Image(
