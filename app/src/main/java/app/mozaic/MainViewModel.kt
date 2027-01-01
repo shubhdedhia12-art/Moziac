@@ -18,6 +18,7 @@ import app.mozaic.data.findPeople
 import app.mozaic.data.indexPhotos
 import app.mozaic.data.mosaicDir
 import app.mozaic.data.queryPhotos
+import app.mozaic.data.savePoster
 import app.mozaic.data.saveToGallery
 import app.mozaic.data.sendPrediction
 import app.mozaic.logic.looksLike
@@ -62,6 +63,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var magicMosaic by mutableStateOf<Mosaic?>(null)
         private set
     private var magicJob: Job? = null
+
+    var myPhotoId by mutableStateOf(prefs.getLong("myPhoto", -1L))
+        private set
+
+    fun chooseMyPhoto(id: Long) {
+        myPhotoId = id
+        prefs.edit().putLong("myPhoto", id).apply()
+        message = "This photo will be on your prediction page"
+    }
+
+    fun makePoster(star: String, action: String, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val done = try {
+                val photo = photos.first { it.id == myPhotoId }
+                savePoster(context, photo.uri, star, action)
+                true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            } catch (e: OutOfMemoryError) {
+                false
+            }
+            onDone(done)
+        }
+    }
 
     var siteName by mutableStateOf(prefs.getString("siteName", "")!!)
         private set
@@ -267,7 +294,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message = try {
                 saveToGallery(context, current, overlay)
                 refresh()
-                "Saved to Pictures/Mozaic"
+                "Saved to Pictures/Diary"
             } catch (e: Exception) {
                 "Save failed: ${e.message}"
             }

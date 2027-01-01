@@ -24,7 +24,7 @@ data class Photo(val id: Long, val modified: Long, val album: String) {
     val uri: Uri get() = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
 }
 
-const val SAVED_ALBUM = "Mozaic"
+const val SAVED_ALBUM = "Diary"
 const val THUMB = 128
 
 fun queryPhotos(context: Context): List<Photo> {

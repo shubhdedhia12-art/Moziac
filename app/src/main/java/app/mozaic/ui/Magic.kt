@@ -44,7 +44,9 @@ import app.mozaic.MainViewModel
 import app.mozaic.data.Photo
 import app.mozaic.data.SAVED_ALBUM
 import app.mozaic.data.decodeSampled
+import app.mozaic.logic.placeIn
 import app.mozaic.logic.spokenCandidates
+import app.mozaic.logic.thingIn
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -184,21 +186,35 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
         }
     }
 
+    fun finish(words: String) {
+        if (sending) return
+        sending = true
+        val star = vm.magicMosaic?.title?.substringBefore(" (").orEmpty()
+        val action = words.replaceFirstChar { it.uppercase() }
+        vm.makePoster(star, action) { saved ->
+            sending = false
+            if (saved) {
+                predicting = false
+                if (vm.siteName.isNotEmpty() && vm.siteToken.isNotEmpty()) vm.publish(action) {}
+                buzz(3)
+            }
+        }
+    }
+
     if (predicting && !sending) {
         NameListener { phrases ->
             val options = phrases.map { it.trim() }.filter { it.length >= 3 }
-            if (!sending && options.isNotEmpty()) {
-                // The voice decides; the camera helps choose between its guesses.
-                val best = options.maxByOrNull { seenCount(it) }!!
-                sending = true
-                vm.publish(best.replaceFirstChar { it.uppercase() }) { sent ->
-                    sending = false
-                    if (sent) {
-                        predicting = false
-                        buzz(3)
-                    }
-                }
-            }
+            // The voice decides; the camera helps choose between its guesses.
+            if (options.isNotEmpty()) finish(options.maxByOrNull { seenCount(it) }!!)
+        }
+    }
+    // If nothing is heard, use a known place and item the camera has read.
+    LaunchedEffect(predicting) {
+        while (predicting) {
+            delay(12_000)
+            val place = placeIn(written)
+            val thing = thingIn(written)
+            if (predicting && place != null && thing != null) finish("${thing.second} in ${place.region}")
         }
     }
 
@@ -224,11 +240,11 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
             }
         }
         picture != null && mosaic != null -> Viewer(vm, mosaic, picture) {
-            if (vm.siteName.isNotEmpty() && vm.siteToken.isNotEmpty()) {
+            if (vm.photos.any { it.id == vm.myPhotoId }) {
                 written = ""
                 predicting = true
             } else {
-                vm.message = "Add the site name and token in settings"
+                vm.message = "Open your photo and tap This is me"
             }
         }
         else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {

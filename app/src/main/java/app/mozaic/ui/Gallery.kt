@@ -93,10 +93,13 @@ fun Gallery(vm: MainViewModel, onScan: () -> Unit, onMagic: () -> Unit) {
                 contentDescription = "Photo",
                 modifier = Modifier.fillMaxSize().clickable { open = null }
             )
-            Button(
-                onClick = { vm.chooseMagicPhoto(photo.id) },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(48.dp)
-            ) { Text("Use for magic") }
+            Column(
+                Modifier.align(Alignment.BottomCenter).padding(48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Button(onClick = { vm.chooseMagicPhoto(photo.id) }) { Text("Use for magic") }
+                Button(onClick = { vm.chooseMyPhoto(photo.id) }) { Text("This is me") }
+            }
         }
         return
     }
