@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -38,12 +37,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.mozaic.MainViewModel
 import app.mozaic.data.Photo
 import app.mozaic.data.SAVED_ALBUM
-import app.mozaic.data.centerSquare
 import app.mozaic.data.decodeSampled
 import app.mozaic.logic.spokenCandidates
 import coil.compose.AsyncImage
@@ -53,6 +52,14 @@ import kotlinx.coroutines.withContext
 
 private data class MagicItem(val key: String, val photo: Photo?, val collage: Bitmap?)
 
+/** Centre crop to the shape of the screen. */
+private fun fillScreen(source: Bitmap, width: Int, height: Int): Bitmap {
+    val ratio = width.toFloat() / height
+    val w = minOf(source.width, (source.height * ratio).toInt())
+    val h = minOf(source.height, (source.width / ratio).toInt())
+    return Bitmap.createBitmap(source, (source.width - w) / 2, (source.height - h) / 2, w, h)
+}
+
 /**
  * Looks like a small album. Meanwhile the microphone listens for a name and builds the mosaic.
  * One vibration means the name was read; a second one means the reveal is ready.
@@ -60,11 +67,16 @@ private data class MagicItem(val key: String, val photo: Photo?, val collage: Bi
 @Composable
 fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     val context = LocalContext.current
+    val view = LocalView.current
     fun granted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
     var microphone by remember { mutableStateOf(granted()) }
+    fun cameraGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+        PackageManager.PERMISSION_GRANTED
+    var camera by remember { mutableStateOf(cameraGranted()) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         microphone = granted()
+        camera = cameraGranted()
     }
     LaunchedEffect(Unit) {
         ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA))
@@ -72,6 +84,11 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     DisposableEffect(Unit) { onDispose { vm.clearMagic() } }
 
     var reading by remember { mutableStateOf(true) }
+    var written by remember { mutableStateOf("") }
+    fun seenCount(option: String): Int {
+        val words = written.lowercase().split(Regex("\\W+")).filter { it.length >= 3 }.toSet()
+        return option.lowercase().split(' ').count { it in words }
+    }
     var confirmed by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf<List<String>?>(null) }
     var chosen by remember { mutableStateOf<MagicItem?>(null) }
@@ -99,7 +116,6 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     // Second part: a long press on the picture starts listening and looking for the prediction.
     var predicting by remember { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
-    var written by remember { mutableStateOf("") }
 
     // One short pulse: name read. Two: ready to zoom out. Three: saved to the site.
     fun buzz(pulses: Int) {
@@ -130,10 +146,15 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
         }
     }
 
+    // The back camera watches from the start of the trick. Nothing is recorded.
+    if (camera) {
+        NameReader(front = false, previewView = null, onText = { written = "$written $it".takeLast(600) }) {}
+    }
+
     if (microphone && !confirmed) {
         NameListener { phrases ->
             val heard = spokenCandidates(phrases)
-            if (heard.isNotEmpty()) submit(heard)
+            if (heard.isNotEmpty()) submit(heard.sortedByDescending { seenCount(it) })
         }
     }
 
@@ -150,10 +171,10 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
         val item = chosen
         hero = when {
             item == null -> null
-            item.collage != null -> item.collage
+            item.collage != null -> fillScreen(item.collage, view.width, view.height)
             else -> withContext(Dispatchers.IO) {
                 try {
-                    centerSquare(decodeSampled(context, item.photo!!.uri, 1080), 1080)
+                    fillScreen(decodeSampled(context, item.photo!!.uri, 1600), view.width, view.height)
                 } catch (e: Exception) {
                     null
                 } catch (e: OutOfMemoryError) {
@@ -164,19 +185,11 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
     }
 
     if (predicting && !sending) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            NameReader(front = true, previewView = null, onText = { written = "$written $it".takeLast(600) }) {}
-        }
         NameListener { phrases ->
             val options = phrases.map { it.trim() }.filter { it.length >= 3 }
             if (!sending && options.isNotEmpty()) {
                 // The voice decides; the camera helps choose between its guesses.
-                val seenWords = written.lowercase().split(Regex("\\W+")).filter { it.length >= 3 }.toSet()
-                val best = options.maxByOrNull { option ->
-                    option.lowercase().split(' ').count { it in seenWords }
-                }!!
+                val best = options.maxByOrNull { seenCount(it) }!!
                 sending = true
                 vm.publish(best.replaceFirstChar { it.uppercase() }) { sent ->
                     sending = false
@@ -214,6 +227,8 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
             if (vm.siteName.isNotEmpty() && vm.siteToken.isNotEmpty()) {
                 written = ""
                 predicting = true
+            } else {
+                vm.message = "Add the site name and token in settings"
             }
         }
         else -> Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -221,7 +236,8 @@ fun Magic(vm: MainViewModel, onExit: () -> Unit) {
                 Image(
                     picture.asImageBitmap(),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(1f)
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }

@@ -9,7 +9,8 @@ import android.graphics.Rect
 import app.mozaic.data.Photo
 import app.mozaic.data.decodeSampled
 
-private const val SIDE = 1080
+private const val WIDE = 1080
+private const val TALL = 2160
 
 // Each layout lists its panels as left, top, width, height in sixths of the picture.
 private val layouts = listOf(
@@ -18,13 +19,14 @@ private val layouts = listOf(
     listOf(intArrayOf(0, 0, 6, 3), intArrayOf(0, 3, 2, 3), intArrayOf(2, 3, 2, 3), intArrayOf(4, 3, 2, 3))
 )
 
-/** A square picture made of several photos, each cropped to fill its panel. */
+/** A tall, screen-filling picture made of several photos, each cropped to fill its panel. */
 fun makeCollage(context: Context, photos: List<Photo>, style: Int): Bitmap {
-    val out = Bitmap.createBitmap(SIDE, SIDE, Bitmap.Config.ARGB_8888)
+    val out = Bitmap.createBitmap(WIDE, TALL, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     canvas.drawColor(Color.WHITE)
     val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    val unit = SIDE / 6
+    val unit = WIDE / 6
+    val row = TALL / 6
     layouts[style % layouts.size].forEachIndexed { i, (x, y, w, h) ->
         val photo = photos[i % photos.size]
         val bitmap = try {
@@ -34,7 +36,7 @@ fun makeCollage(context: Context, photos: List<Photo>, style: Int): Bitmap {
         } catch (e: OutOfMemoryError) {
             return@forEachIndexed
         }
-        val target = Rect(x * unit + 5, y * unit + 5, (x + w) * unit - 5, (y + h) * unit - 5)
+        val target = Rect(x * unit + 5, y * row + 5, (x + w) * unit - 5, (y + h) * row - 5)
         val ratio = target.width().toFloat() / target.height()
         val cropW = minOf(bitmap.width, (bitmap.height * ratio).toInt())
         val cropH = minOf(bitmap.height, (bitmap.width / ratio).toInt())

@@ -226,11 +226,18 @@ fun Viewer(vm: MainViewModel, mosaic: Mosaic, hero: Bitmap? = null, onHold: () -
             if (hero != null) {
                 val side = v.scale.roundToInt() + 1
                 val left = v.offset.x + heroX * v.scale
-                val top = v.offset.y + heroY * v.scale
+                // Fills the whole screen at first and closes into a square tile while zooming out.
+                val grow = ((v.scale / this.size.width - 0.4f) / 0.6f).coerceIn(0f, 1f)
+                val tall = side + maxOf(0f, this.size.height - side) * grow
+                val top = v.offset.y + (heroY + 0.5f) * v.scale - tall / 2f
+                val srcW = minOf(hero.width, (hero.height * side / tall).toInt()).coerceAtLeast(1)
+                val srcH = minOf(hero.height, (hero.width * tall / side).toInt()).coerceAtLeast(1)
                 drawImage(
                     hero.asImageBitmap(),
+                    srcOffset = IntOffset((hero.width - srcW) / 2, (hero.height - srcH) / 2),
+                    srcSize = IntSize(srcW, srcH),
                     dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                    dstSize = IntSize(side, side)
+                    dstSize = IntSize(side, tall.roundToInt())
                 )
                 // Hides the neighbours at first, so it looks like an ordinary open photo.
                 val hide = ((v.scale / this.size.width - 0.5f) / 0.4f).coerceIn(0f, 1f)
@@ -238,7 +245,7 @@ fun Viewer(vm: MainViewModel, mosaic: Mosaic, hero: Bitmap? = null, onHold: () -
                     val w = this.size.width
                     val h = this.size.height
                     val right = left + side
-                    val bottom = top + side
+                    val bottom = top + tall
                     fun cover(x: Float, y: Float, width: Float, height: Float) {
                         if (width > 0f && height > 0f) {
                             drawRect(Color.Black, Offset(x, y), Size(width, height), alpha = hide)
@@ -246,8 +253,8 @@ fun Viewer(vm: MainViewModel, mosaic: Mosaic, hero: Bitmap? = null, onHold: () -
                     }
                     cover(0f, 0f, w, top)
                     cover(0f, bottom, w, h - bottom)
-                    cover(0f, top, left, side.toFloat())
-                    cover(right, top, w - right, side.toFloat())
+                    cover(0f, top, left, tall)
+                    cover(right, top, w - right, tall)
                 }
             }
 
